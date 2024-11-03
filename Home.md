@@ -576,3 +576,161 @@ VARICODE_TABLE:
 - **Expansion**: This code assumes that the AD9850 can be controlled by toggling pins directly on the TEC-1’s hardware ports, and the pin setup matches your specific connections.
 
 This code outlines how to implement PSK31 on the TEC-1 SBC using Z80 assembly, encoding ASCII text into Varicode, and controlling the AD9850 phase for modulation.
+
+
+### combined version PSK31 + AD9850 
+of the Z80 assembly program to achieve PSK31 transmission on the TEC-1 using the **AD9850 DDS module**. This program integrates ASCII-to-PSK31 conversion (using Varicode encoding) and controls the AD9850 to modulate phase-shift keying for each bit in the Varicode sequence.
+
+### Combined Z80 Assembly Program
+
+```assembly
+; Constants and Configuration
+FREQ_TUNING_WORD  EQU 0x12345678    ; Tuning word for the desired frequency (e.g., 1 kHz)
+PHASE_0           EQU 0x0000        ; Phase for 0 degrees
+PHASE_180         EQU 0x2000        ; Phase for 180 degrees
+BIT_DELAY         EQU 32            ; Delay for 31.25 baud (32 ms per bit)
+
+; Memory Addresses
+VARICODE_TABLE    EQU 0x1000        ; Starting address of Varicode table in memory
+
+; Entry Point
+START:
+    LD HL, MESSAGE         ; Load the address of the ASCII message
+    CALL INIT_AD9850       ; Initialize the AD9850
+    CALL SET_FREQUENCY     ; Load the base frequency into the AD9850
+
+TRANSMIT_LOOP:
+    LD A, (HL)             ; Get the ASCII character
+    OR A                   ; Check if end of string
+    JP Z, END_TRANSMIT     ; If end, terminate transmission
+    CALL GET_VARICODE      ; Convert ASCII character to Varicode
+    CALL SEND_VARICODE     ; Send Varicode bit by bit
+    INC HL                 ; Move to the next character in the message
+    JP TRANSMIT_LOOP
+
+END_TRANSMIT:
+    JP START               ; Loop or halt (optional)
+
+; Initialize the AD9850
+INIT_AD9850:
+    CALL RESET_AD9850      ; Reset AD9850 to clear any settings
+    RET
+
+; Load base frequency to AD9850
+SET_FREQUENCY:
+    LD BC, FREQ_TUNING_WORD
+    CALL SEND_BYTE         ; Send the first byte of the tuning word
+    CALL SEND_BYTE         ; Send the second byte of the tuning word
+    CALL SEND_BYTE         ; Send the third byte of the tuning word
+    CALL SEND_BYTE         ; Send the fourth byte of the tuning word
+    XOR A                  ; Send the control byte (0x00)
+    CALL SEND_BYTE
+    CALL LATCH_UPDATE      ; Pulse FQ_UD to latch the frequency
+    RET
+
+; Get Varicode for an ASCII character
+GET_VARICODE:
+    LD L, A                ; Use ASCII value in A as an index
+    LD H, HIGH(VARICODE_TABLE)
+    LD A, (HL)             ; Load the Varicode sequence from the table
+    RET
+
+; Send Varicode bit by bit
+SEND_VARICODE:
+    LD B, 0                ; Bit position counter
+NEXT_BIT:
+    BIT B, A               ; Check bit B of the Varicode byte
+    JP Z, SEND_0_PHASE     ; If bit is 0, send 180-degree phase
+    CALL SEND_1_PHASE      ; Else, send 0-degree phase
+    CALL DELAY_32_MS       ; Wait for 32 ms (31.25 baud rate)
+    INC B                  ; Move to the next bit
+    JP C, NEXT_BIT         ; Continue until delimiter bits (11) are reached
+    RET
+
+; Set phase to 0 degrees (for binary "1")
+SEND_1_PHASE:
+    LD BC, PHASE_0
+    CALL SEND_BYTE
+    CALL LATCH_UPDATE
+    RET
+
+; Set phase to 180 degrees (for binary "0")
+SEND_0_PHASE:
+    LD BC, PHASE_180
+    CALL SEND_BYTE
+    CALL LATCH_UPDATE
+    RET
+
+; Latch frequency/phase update on the AD9850
+LATCH_UPDATE:
+    OUT (FQ_UD_PIN), A     ; Pulse FQ_UD high
+    NOP
+    XOR A
+    OUT (FQ_UD_PIN), A     ; Pulse FQ_UD low
+    RET
+
+; Send a byte to the AD9850 via the DATA line
+SEND_BYTE:
+    LD E, 8                ; Number of bits in a byte
+SEND_BIT_LOOP:
+    RLC B                  ; Rotate the next bit into the carry
+    JP NC, SEND_0_DATA     ; If carry is 0, send 0 on DATA
+    LD A, 1
+    OUT (DATA_PIN), A      ; Send 1
+    JP CLK_BIT
+SEND_0_DATA:
+    XOR A
+    OUT (DATA_PIN), A      ; Send 0
+CLK_BIT:
+    OUT (W_CLK_PIN), A     ; Pulse W_CLK high
+    NOP
+    XOR A
+    OUT (W_CLK_PIN), A     ; Pulse W_CLK low
+    DEC E
+    JP NZ, SEND_BIT_LOOP
+    RET
+
+; Delay subroutine for 32 ms (approx. 31.25 baud)
+DELAY_32_MS:
+    ; Implement a timing loop for 32 ms delay
+    RET
+
+; ASCII message to transmit
+MESSAGE: DB "HELLO WORLD", 0
+
+; Example Varicode Table (Partial)
+VARICODE_TABLE:
+    DB 0b1011       ; 'A' - Varicode for "A"
+    DB 0b111011     ; 'B' - Varicode for "B"
+    DB 0b101101     ; 'C' - Varicode for "C"
+    ; Continue with the rest of the ASCII characters as needed
+```
+
+### Explanation of Combined Code
+
+1. **Initialization**:
+   - `INIT_AD9850`: Resets and initializes the AD9850 for operation.
+   - `SET_FREQUENCY`: Sends the frequency tuning word to the AD9850 to set the carrier frequency.
+
+2. **ASCII to Varicode Conversion and Transmission**:
+   - `TRANSMIT_LOOP`: Loops through each ASCII character in `MESSAGE`.
+   - `GET_VARICODE`: Retrieves the Varicode for the current ASCII character from `VARICODE_TABLE`.
+   - `SEND_VARICODE`: Sends each bit in the Varicode sequence to the AD9850.
+
+3. **Phase Control for PSK31**:
+   - `SEND_1_PHASE` and `SEND_0_PHASE`: Sets the AD9850 phase to 0° for binary "1" and 180° for binary "0".
+   - `LATCH_UPDATE`: Pulses the `FQ_UD` line to apply the new phase to the AD9850.
+
+4. **Bit Transmission**:
+   - `SEND_BYTE`: Serially transmits each byte to the AD9850 using `DATA` and `W_CLK` pins.
+
+5. **Timing and Delays**:
+   - `DELAY_32_MS`: Provides a 32 ms delay for each bit to match the 31.25 baud rate required for PSK31.
+
+### Additional Notes
+
+- **Varicode Table**: You would need to fully populate the `VARICODE_TABLE` with all necessary ASCII characters for complete PSK31 encoding.
+- **Timing**: Adjust the `DELAY_32_MS` subroutine to ensure it provides an accurate 32 ms delay, as timing is crucial for maintaining the PSK31 baud rate.
+- **Expansion**: You may need to adjust port and pin assignments based on your TEC-1’s specific wiring setup for the AD9850.
+
+This combined code performs ASCII-to-PSK31 encoding and modulates the AD9850 to transmit the encoded message, effectively using the TEC-1 SBC as a PSK31 transmitter.
