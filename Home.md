@@ -9,6 +9,7 @@
 - amateur radio contests 
 - DIY , build ur own transmitters, receivers, and antennas, modify "homebrew" 
 - QRPp less than 1 watt. 
+- morsecode
 - digital modes such as FT8, PSK31, and JT65, which can make weak-signal communication possible even with very low power.
 - clubs
 
